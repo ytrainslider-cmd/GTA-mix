@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open Stad — Ultimate</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;overflow:hidden;font-family:Inter,system-ui,Arial;background:#86c9ee;color:#fff}
+canvas{display:block}#hud,#mission,#help,#panel,#toast,#mapwrap{position:fixed;background:rgba(12,19,30,.82);border:1px solid #ffffff25;box-shadow:0 10px 28px #0003;backdrop-filter:blur(8px);border-radius:14px}
+#hud{top:12px;left:12px;padding:12px 15px;min-width:175px}#mission{top:12px;right:12px;width:260px;padding:13px}#help{bottom:12px;left:12px;padding:10px 13px;font-size:12px;max-width:70vw}#mapwrap{bottom:12px;right:12px;padding:6px}#map{display:block;border-radius:9px}#panel{display:none;left:50%;top:50%;transform:translate(-50%,-50%);width:min(420px,90vw);padding:20px;z-index:5}#panel h2{margin:0 0 8px}#panel p{color:#d5e0ee}#panel button{background:#45a1ed;color:white;border:0;border-radius:9px;padding:10px 13px;margin:5px 5px 5px 0;font-weight:700;cursor:pointer}#panel button.secondary{background:#465365}#toast{display:none;bottom:22%;left:50%;transform:translateX(-50%);padding:12px 18px;z-index:6}#police{color:#ff7373;font-weight:800}#cross{position:fixed;left:50%;top:50%;width:4px;height:4px;border-radius:50%;background:#fff;opacity:.5;pointer-events:none}
+
+#touchui{display:none;position:fixed;inset:0;pointer-events:none;z-index:4}
+#stick{position:absolute;left:22px;bottom:95px;width:132px;height:132px;border-radius:50%;border:2px solid #ffffff70;background:#17283a66;pointer-events:auto;touch-action:none}
+#nub{position:absolute;left:42px;top:42px;width:44px;height:44px;border-radius:50%;background:#ffffffb5;box-shadow:0 2px 8px #0005}
+#touchbuttons{position:absolute;right:18px;bottom:90px;display:flex;flex-direction:column;gap:12px;pointer-events:auto}
+.tbtn{width:64px;height:64px;border-radius:50%;border:1px solid #ffffff80;background:#17283a99;color:white;font-size:15px;font-weight:800;touch-action:none}
+#touchbuttons .smallrow{display:flex;gap:10px}
+@media (pointer:coarse){#touchui{display:block}#help{max-width:48vw;font-size:11px}}
+</style></head><body>
+<div id="hud"><b>🏙️ OPEN STAD</b><div>💶 €<span id="cash">350</span></div><div>❤️ <span id="health">100</span>%</div><div>📍 <span id="loc">Stad</span></div><div id="police"></div><div>🚗 <span id="vehicle">Te voet</span></div></div>
+<div id="mission"><b>🎯 <span id="mtitle">Stadsverkenning</span></b><div id="mtext">Verken de buurt en zoek de blauwe missie-marker.</div><div style="margin-top:8px">⭐ <span id="xp">0</span> XP</div></div>
+<div id="help">WASD / pijlen bewegen · Shift sprint · E interactie · F auto · I inventaris · M missies · H huis · R reset · klik muis vast · Esc vrijgeven</div>
+<div id="mapwrap"><canvas id="map" width="190" height="190"></canvas></div><div id="cross"></div><div id="toast"></div><div id="touchui"><div id="stick"><div id="nub"></div></div><div id="touchbuttons"><button class="tbtn" id="touchE">E</button><div class="smallrow"><button class="tbtn" id="touchF">AUTO</button><button class="tbtn" id="touchSprint">RUN</button></div><button class="tbtn" id="touchI">BAG</button></div></div>
+<div id="panel"><h2 id="ptitle">Menu</h2><p id="ptext"></p><div id="pbuttons"></div><button class="secondary" onclick="closePanel()">Sluiten (Esc)</button></div>
+<script type="module">
+import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js';
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9bd5f3);scene.fog=new THREE.Fog(0x9bd5f3,90,300);
+const camera=new THREE.PerspectiveCamera(70,innerWidth/innerHeight,.1,600);
+const renderer=new THREE.WebGLRenderer({antialias:true});renderer.setSize(innerWidth,innerHeight);renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.15;document.body.appendChild(renderer.domElement);
+scene.add(new THREE.HemisphereLight(0xe6f8ff,0x557044,2.2));const sun=new THREE.DirectionalLight(0xffefcf,3);sun.position.set(-80,120,80);sun.castShadow=true;sun.shadow.mapSize.set(2048,2048);sun.shadow.camera.left=-160;sun.shadow.camera.right=160;sun.shadow.camera.top=160;sun.shadow.camera.bottom=-160;scene.add(sun);
+const mat=(c,r=.85)=>new THREE.MeshStandardMaterial({color:c,roughness:r});const M={grass:mat(0x4a9b53),road:mat(0x30363c),side:mat(0xbab9b1),stripe:mat(0xe8e8d9),glass:mat(0x83c4dc,.25),trunk:mat(0x775239),leaf:mat(0x247e45),sand:mat(0xe4cf99),sea:mat(0x2389b8),marker:mat(0x20a9ff),dark:mat(0x171b20)};
+function box(x,y,z,w,h,d,m,shadow=true){const o=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),m);o.position.set(x,y,z);o.castShadow=shadow;o.receiveShadow=true;scene.add(o);return o}
+const ground=box(0,-.2,0,320,.4,320,M.grass);
+for(let z=-140;z<=140;z+=40){box(0,0,z,320,.06,13,M.road,false);for(let x=-155;x<155;x+=10)box(x,.05,z,3,.04,.18,M.stripe,false)}
+for(let x=-140;x<=140;x+=40){box(x,0,0,13,.06,320,M.road,false);for(let z=-155;z<155;z+=10)box(x,.05,z,.18,.04,3,M.stripe,false)}
+// Buildings in grid blocks, mixed facades and window strips
+const facades=[0xd0bea5,0x9cabb9,0xc8d1d6,0xc47e5e,0x8da28d,0xe2d6c6,0x657a90,0x9c826c].map(c=>mat(c));
+const win=mat(0x35586a,.3);
+const buildings=[];
+for(let gx=-120;gx<=120;gx+=40)for(let gz=-120;gz<=120;gz+=40){if(Math.abs(gx)<20&&Math.abs(gz)<20)continue;
+ const x=gx+(Math.random()*9-4),z=gz+(Math.random()*9-4),w=17+Math.random()*8,d=17+Math.random()*8,h=10+Math.random()*30;
+ let b=box(x,h/2,z,w,h,d,facades[Math.floor(Math.random()*facades.length)]);buildings.push({x,z,w,d,h});
+ for(let yy=3;yy<h-1;yy+=3.8)for(let xx=-w/2+2;xx<w/2-1;xx+=3.3){box(x+xx,yy,z-d/2-.04,1.05,1.45,.07,win,false);box(x+xx,yy,z+d/2+.04,1.05,1.45,.07,win,false)}
+}
+// park strips, beach, water, pier
+box(112,-.1,0,34,.2,320,M.sand);box(140,-.4,0,28,.5,320,M.sea);
+box(125,.1,-65,8,.2,28,mat(0x8a6546));for(let z=-110;z<120;z+=18){box(112,4,z,.5,8,.5,M.trunk);for(let a=0;a<5;a++){let leaf=new THREE.Mesh(new THREE.ConeGeometry(1.5,6,6),M.leaf);leaf.position.set(112,8,z);leaf.rotation.z=a*1.25;scene.add(leaf)}}
+function tree(x,z){box(x,2,z,.7,4,.7,M.trunk);let crown=new THREE.Mesh(new THREE.SphereGeometry(3,12,10),M.leaf);crown.position.set(x,5,z);crown.castShadow=true;scene.add(crown)}
+for(let i=-110;i<=110;i+=15){tree(i,-15);tree(i,15);tree(-15,i);tree(15,i)}
+// plaza central fountain
+const fountain=box(0,.35,0,6,.7,6,mat(0x9daeb6));let waterbasin=new THREE.Mesh(new CylinderGeometry(2.4,2.5,.4,24),mat(0x52b2d1));waterbasin.position.set(0,.8,0);scene.add(waterbasin);
+// Player with simple avatar
+const player=new THREE.Group();const torso=new THREE.Mesh(new THREE.CapsuleGeometry(.45,.95,4,8),mat(0x4368db));torso.position.y=1.05;player.add(torso);const head=new THREE.Mesh(new THREE.SphereGeometry(.32,16,12),mat(0xf0c7a2));head.position.y=1.95;player.add(head);scene.add(player);player.position.set(8,0,8);
+// car builder + 3 cars
+function makeCar(color){const g=new THREE.Group();let body=new THREE.Mesh(new THREE.BoxGeometry(2.2,.7,4.2),mat(color));body.position.y=.7;body.castShadow=true;g.add(body);let roof=new THREE.Mesh(new THREE.BoxGeometry(1.65,.85,2),M.glass);roof.position.set(0,1.35,-.25);g.add(roof);let wheels=[];for(let x of [-1,1])for(let z of [-1.4,1.4]){let w=new THREE.Mesh(new THREE.CylinderGeometry(.42,.42,.3,16),M.dark);w.rotation.z=Math.PI/2;w.position.set(x,.35,z);g.add(w);wheels.push(w)}g.userData.wheels=wheels;scene.add(g);return g}
+const cars=[makeCar(0xc73536),makeCar(0x2d9c71),makeCar(0x375cbd)];cars[0].position.set(7,0,8);cars[1].position.set(-22,0,15);cars[2].position.set(35,0,-12);
+let activeCar=0,driving=false,speed=0,yaw=0,pitch=0,locked=false,cash=350,xp=0,health=100,policeTimer=0,crime=false,houseInterior=false;
+const inventory=['Telefoon'];let inventoryOpen=false;const keys={};const missionMarker=new THREE.Mesh(new THREE.TorusGeometry(1.3,.15,8,24),M.marker);missionMarker.rotation.x=Math.PI/2;missionMarker.position.set(34,.3,-34);scene.add(missionMarker);
+const markerBase=new THREE.Mesh(new THREE.CylinderGeometry(1,.7,.15,20),mat(0x1374d2));markerBase.position.set(34,.12,-34);scene.add(markerBase);
+const houseMarker=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),mat(0x9c70db));houseMarker.position.set(-35,1,35);scene.add(houseMarker);
+const shopMarker=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),mat(0xffc545));shopMarker.position.set(35,1,35);scene.add(shopMarker);
+const garageMarker=new THREE.Mesh(new THREE.BoxGeometry(2,2,2),mat(0x7d8b99));garageMarker.position.set(-35,1,-35);scene.add(garageMarker);
+// NPC wandering citizens
+const npcList=[];for(let i=0;i<16;i++){const n=new THREE.Group();let b=new THREE.Mesh(new THREE.CapsuleGeometry(.36,.8,3,7),mat([0x4d83bd,0x9a4f76,0x57a36d,0xc07b43][i%4]));b.position.y=1.1;n.add(b);let hd=new THREE.Mesh(new THREE.SphereGeometry(.25,12,8),mat(0xe0b28c));hd.position.y=1.9;n.add(hd);n.position.set(Math.random()*80-40,0,Math.random()*80-40);scene.add(n);npcList.push({mesh:n,dir:new THREE.Vector3(Math.random()-.5,0,Math.random()-.5).normalize(),timer:Math.random()*5})}
+let panel=document.querySelector('#panel'),toast=document.querySelector('#toast'),pbuttons=document.querySelector('#pbuttons');
+function notify(t){toast.textContent=t;toast.style.display='block';setTimeout(()=>toast.style.display='none',2600)}
+function showPanel(title,content,buttons=[]){document.querySelector('#ptitle').textContent=title;document.querySelector('#ptext').textContent=content;pbuttons.innerHTML='';for(const b of buttons){let btn=document.createElement('button');btn.textContent=b.label;btn.onclick=b.fn;pbuttons.append(btn)}panel.style.display='block';document.exitPointerLock?.()}
+window.closePanel=()=>panel.style.display='none';
+function addCash(n){cash+=n;document.querySelector('#cash').textContent=cash}
+function near(obj,dist=4){return (driving?cars[activeCar].position:player.position).distanceTo(obj.position)<dist}
+function interact(){if(panel.style.display==='block'){closePanel();return}
+ if(driving){driving=false;player.position.copy(cars[activeCar].position);player.position.x+=2.8;speed=0;notify('Je stapt uit.');return}
+ if(near(cars[activeCar])){driving=true;notify('Auto: gebruik WASD om te rijden.');return}
+ if(near(missionMarker,5)){xp+=100;addCash(150);missionMarker.position.set(-50,.3,-50);markerBase.position.set(-50,.1,-50);document.querySelector('#mtitle').textContent='Nieuwe opdracht';document.querySelector('#mtext').textContent='Volgende marker is verplaatst. Voltooi deze voor beloning.';notify('Opdracht afgerond! +€150, +100 XP');return}
+ if(near(shopMarker,5)){showPanel('🛒 Stadwinkel','Koop handige items.',[{label:'Snack (€25)',fn:()=>{if(cash>=25){addCash(-25);inventory.push('Snack');notify('Snack gekocht!')}else notify('Niet genoeg geld')}},{label:'Auto upgrade (€120)',fn:()=>{if(cash>=120){addCash(-120);inventory.push('Auto upgrade');notify('Upgrade gekocht (cosmetische inventaris-upgrade)')}else notify('Niet genoeg geld')}}]);return}
+ if(near(houseMarker,5)){showPanel('🏠 Mijn huis','Een klein huis om even binnen te chillen.',[{label:'Naar binnen',fn:()=>{houseInterior=true;player.position.set(0,0,0);scene.background=new THREE.Color(0x8b9aaa);notify('Binnen! Druk H om naar buiten te gaan.');closePanel()}},{label:'Rust uit (+ gezondheid)',fn:()=>{health=100;document.querySelector('#health').textContent=health;notify('Je bent uitgerust.')}}]);return}
+ if(near(garageMarker,5)){showPanel('🚗 Garage','Kies een voertuig om te gebruiken.',cars.map((c,i)=>({label:'Auto '+(i+1),fn:()=>{activeCar=i;notify('Auto '+(i+1)+' geselecteerd');closePanel()}})));return}
+ notify('Niets om hier te gebruiken.')}
+document.addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if(e.key.toLowerCase()==='e')interact();if(e.key.toLowerCase()==='f'){if(!driving&&near(cars[activeCar],5)){driving=true;notify('Je bent ingestapt.')}else if(driving)interact()}if(e.key.toLowerCase()==='i')showPanel('🎒 Inventaris',inventory.length?inventory.join(' · '):'Leeg');if(e.key.toLowerCase()==='m')showPanel('🎯 Missies','Marker volgen: blauwe ring. Voltooi marker voor €150 en 100 XP.');if(e.key.toLowerCase()==='h'&&houseInterior){houseInterior=false;player.position.set(-35,0,39);scene.background=new THREE.Color(0x9bd5f3);notify('Je bent weer buiten.')}if(e.key.toLowerCase()==='r'){player.position.set(8,0,8);yaw=0;notify('Je positie is hersteld.')}if(e.key==='Escape')closePanel()});
+document.addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+renderer.domElement.addEventListener('click',()=>{if(panel.style.display!=='block')renderer.domElement.requestPointerLock()});document.addEventListener('pointerlockchange',()=>locked=document.pointerLockElement===renderer.domElement);document.addEventListener('mousemove',e=>{if(locked){yaw-=e.movementX*.0022;pitch=Math.max(-.25,Math.min(.4,pitch+e.movementY*.001))}});
+function clamp(o){o.position.x=Math.max(-150,Math.min(150,o.position.x));o.position.z=Math.max(-150,Math.min(150,o.position.z))}
+function drawMap(){const c=document.querySelector('#map'),ctx=c.getContext('2d');ctx.clearRect(0,0,190,190);ctx.fillStyle='#477c4c';ctx.fillRect(0,0,190,190);ctx.fillStyle='#30363c';for(let i=0;i<190;i+=24){ctx.fillRect(i,0,10,190);ctx.fillRect(0,i,190,10)}ctx.fillStyle='#e2d09c';ctx.fillRect(160,0,20,190);ctx.fillStyle='#2089b5';ctx.fillRect(176,0,14,190);ctx.fillStyle='#20a9ff';ctx.beginPath();ctx.arc((missionMarker.position.x+150)/300*190,(missionMarker.position.z+150)/300*190,5,0,Math.PI*2);ctx.fill();let p=driving?cars[activeCar].position:player.position;ctx.fillStyle='#fff';ctx.beginPath();ctx.arc((p.x+150)/300*190,(p.z+150)/300*190,4,0,Math.PI*2);ctx.fill()}
+
+const stick=document.getElementById('stick'),nub=document.getElementById('nub');
+let joyX=0,joyY=0,joyPointer=null;
+function joyUpdate(ev){const r=stick.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;let dx=ev.clientX-cx,dy=ev.clientY-cy,max=43,dist=Math.hypot(dx,dy);if(dist>max){dx*=max/dist;dy*=max/dist}joyX=dx/max;joyY=dy/max;nub.style.left=(42+dx)+'px';nub.style.top=(42+dy)+'px';}
+stick.addEventListener('pointerdown',ev=>{joyPointer=ev.pointerId;stick.setPointerCapture(ev.pointerId);joyUpdate(ev)});
+stick.addEventListener('pointermove',ev=>{if(joyPointer===ev.pointerId)joyUpdate(ev)});
+function joyReset(){joyPointer=null;joyX=joyY=0;nub.style.left='42px';nub.style.top='42px'}
+stick.addEventListener('pointerup',joyReset);stick.addEventListener('pointercancel',joyReset);
+function touchBind(id,fn){const el=document.getElementById(id);el.addEventListener('pointerdown',ev=>{ev.preventDefault();fn(true)});el.addEventListener('pointerup',ev=>{ev.preventDefault();fn(false)});el.addEventListener('pointercancel',()=>fn(false))}
+touchBind('touchE',v=>{if(v)interact()});
+touchBind('touchF',v=>{if(v){if(driving)interact();else if(!driving&&near(cars[activeCar],5)){driving=true;notify('Je bent ingestapt.')}}});
+touchBind('touchSprint',v=>keys.shift=v);
+document.getElementById('touchI').addEventListener('click',()=>showPanel('🎒 Inventaris',inventory.join(' · ')||'Leeg'));
+\nlet last=performance.now();
+function animate(now){requestAnimationFrame(animate);let dt=Math.min((now-last)/1000,.05);last=now;
+if(!houseInterior){let f=(keys.w||keys.arrowup?1:0)-(keys.s||keys.arrowdown?1:0)-joyY,s=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0)+joyX;
+if(driving){speed+=(f*20-speed*2.0)*dt;speed=Math.max(-13,Math.min(32,speed));cars[activeCar].rotation.y+=s*dt*1.7*(Math.abs(speed)/7+.15);cars[activeCar].position.x+=Math.sin(cars[activeCar].rotation.y)*speed*dt;cars[activeCar].position.z+=Math.cos(cars[activeCar].rotation.y)*speed*dt;clamp(cars[activeCar]);player.position.copy(cars[activeCar].position)}
+else{let d=new THREE.Vector3(s,0,-f);if(d.length()>0)d.normalize();d.applyAxisAngle(new THREE.Vector3(0,1,0),yaw);player.position.addScaledVector(d,dt*(keys.shift?9:5));player.rotation.y=yaw;clamp(player)}
+for(let n of npcList){n.timer-=dt;if(n.timer<=0){n.dir.set(Math.random()-.5,0,Math.random()-.5).normalize();n.timer=3+Math.random()*5}n.mesh.position.addScaledVector(n.dir,dt*1.1);clamp(n.mesh);n.mesh.rotation.y=Math.atan2(n.dir.x,n.dir.z)}
+// simplified police chase after sustained reckless driving
+if(driving&&Math.abs(speed)>26){crime=true;policeTimer+=dt}else if(policeTimer>0){policeTimer=Math.max(0,policeTimer-dt*.3)}
+if(crime&&policeTimer>5){document.querySelector('#police').textContent='🚨 POLITIE';health=Math.max(0,health-dt*1.5);document.querySelector('#health').textContent=Math.round(health);if(health<=0){crime=false;policeTimer=0;health=70;addCash(-50);player.position.set(8,0,8);driving=false;document.querySelector('#police').textContent='';notify('Je bent aangehouden. -€50')}}else if(!crime)document.querySelector('#police').textContent='';
+let target=houseInterior?new THREE.Vector3(0,0,0):(driving?cars[activeCar].position:player.position);
+if(houseInterior){camera.position.set(0,5,10);camera.lookAt(0,0,0)}else{camera.position.set(target.x+Math.sin(yaw)*(driving?8:6),target.y+(driving?5:3.3),target.z+Math.cos(yaw)*(driving?8:6));camera.lookAt(target.x,target.y+1,target.z)}
+}
+missionMarker.rotation.z+=dt*.7;houseMarker.rotation.y+=dt*.5;shopMarker.rotation.y+=dt*.5;garageMarker.rotation.y+=dt*.5;
+document.querySelector('#cash').textContent=cash;document.querySelector('#xp').textContent=xp;document.querySelector('#vehicle').textContent=driving?'🚗 '+Math.round(Math.abs(speed))+' km/u':'Te voet';document.querySelector('#loc').textContent=houseInterior?'Huis':(player.position.x>90?'Strand':'Stad');drawMap();renderer.render(scene,camera)}
+camera.position.set(14,4.5,14);camera.lookAt(8,1.25,8);animate(performance.now());addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
+</script></body></html>
